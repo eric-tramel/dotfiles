@@ -9,9 +9,10 @@
       url = "github:nix-community/home-manager";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    claude-code.url = "github:sadjow/claude-code-nix";
   };
 
-  outputs = { nixpkgs, home-manager, mac-app-util, ... }:
+  outputs = { nixpkgs, home-manager, mac-app-util, claude-code, ... }:
     let
       system = "aarch64-darwin";
       pkgs = nixpkgs.legacyPackages.${system};
@@ -26,8 +27,8 @@
           ./home.nix 
         ];
 
-        # Optionally use extraSpecialArgs
-        # to pass through arguments to home.nix
+        # Pass through arguments to home.nix
+        extraSpecialArgs = { inherit claude-code; };
       };
     };
 }
