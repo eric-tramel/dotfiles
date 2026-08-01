@@ -239,9 +239,10 @@ in {
     if [ ! -x "${homebrewPrefix}/bin/brew" ]; then
       echo "Installing Homebrew into ${homebrewPrefix}"
       # Home Manager activation starts with a Nix-only PATH, while the
-      # Homebrew installer expects the standard macOS system tools.
-      export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
-      /bin/bash -c "$(/usr/bin/curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+      # Homebrew installer expects the standard macOS system tools. Keep the
+      # override local so later activation phases continue using Nix tools.
+      PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH" \
+        /bin/bash -c "$(/usr/bin/curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
     fi
   '';
 
