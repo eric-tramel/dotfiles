@@ -1,41 +1,129 @@
-# Eric's OSX Dotfiles
+# Eric's macOS Dotfiles
 
-Here I am simply collecting all of my local terminal configurations into one place so that I never have to hunt around for these things again. Once and done!
+This repository manages my terminal environment and user-level macOS
+configuration with Nix and Home Manager. Homebrew is bootstrapped during the
+first Home Manager activation for tools that live outside the Nix profile.
 
-## Setup 
+## Requirements
 
-The main idea here is to excise `brew` and rely entirely on a programmatic definition of the system. This gets around the "oh I forgot this one weird trick" problem of local setups. Furthermore, using the approach here doesn't "poison" your system -- if you want to change something in the configuration, you can do that and easily resync your system and bam, you are now in a different state. Beautiful encapsulation ❤️
+The current flake assumes:
 
-### Install Determinate Nix
+- an Apple Silicon Mac (`aarch64-darwin`)
+- the macOS account name `eric`
+- the home directory `/Users/eric`
 
-The setup is based entirely around `nix` and `home-manager`. To be able to start, you'll first need to install `nix`. At first this seems to be a tall order, but in truth, there are some quite good setup tools these days. Specifically, Determinate makes a good solution, you can find [their documentation here](https://docs.determinate.systems/getting-started). However, it seems like you should be able to get away with the following all-in-one command.
+Change `home-manager/flake.nix` and `home-manager/home.nix` before activation
+if the target machine differs.
+
+## Bootstrap a New Mac
+
+### 1. Install Apple's Command Line Tools
 
 ```bash
-curl --proto '=https' --tlsv1.2 -sSf -L https://install.determinate.systems/nix | \
-  sh -s -- install --determinate
+xcode-select -p >/dev/null 2>&1 || xcode-select --install
 ```
 
-### System Setup
+If the installer opens, wait for it to finish before continuing.
 
-Note that if you have custom `.zsh` etc configurations, you will need to find out how to port them into the your fork of `home.nix`, otherwise you're going to end up with `nix` conflicts with your existing files. 
+### 2. Install Determinate Nix
 
-```
-$ git clone https://github.com/eric-tramel/dotfiles.git
-$ cd dotfiles
-$ ln -s $home-manager $HOME/.config/home-manager
-$ cd $HOME/.config/home-manager
-$ nix flake update
-$ home-manager switch
+```bash
+curl -fsSL https://install.determinate.systems/nix | sh -s -- install
 ```
 
-### Neovim
+Open a new Terminal window and verify that Nix is available:
 
-Add neovim configuration manually if you desire -- link or copy the `nvim/init.lua` to your `$HOME/.config/nvim/init.lua`. 
+```bash
+nix --version
+```
 
+Determinate Nix enables flakes by default.
+
+### 3. Clone and Link the Home Manager Configuration
+
+```bash
+mkdir -p "$HOME/src" "$HOME/.config"
+git clone https://github.com/eric-tramel/dotfiles.git "$HOME/src/dotfiles"
+ln -s "$HOME/src/dotfiles/home-manager" "$HOME/.config/home-manager"
+```
+
+The Zsh configuration sources `$HOME/.secrets`, but the secrets themselves do
+not belong in this repository. Restore that file through a secure channel, or
+create an empty placeholder:
+
+```bash
+touch "$HOME/.secrets"
+chmod 600 "$HOME/.secrets"
+```
+
+### 4. Bootstrap and Activate Home Manager
+
+The first activation uses `nix run` because the `home-manager` command has
+not been installed yet:
+
+```bash
+cd "$HOME/.config/home-manager"
+nix run github:nix-community/home-manager/master -- \
+  switch --flake ".#eric"
+```
+
+The first activation can take a while. It installs the locked Nix packages,
+installs Homebrew if it is absent, and may prompt for an administrator password
+and Homebrew confirmation.
+
+If Home Manager reports an existing-file collision, inspect the listed files
+before retrying. To preserve them with an `.hm-before-nix` suffix:
+
+```bash
+nix run github:nix-community/home-manager/master -- \
+  switch --flake ".#eric" -b hm-before-nix
+```
+
+Reload the managed shell:
+
+```bash
+exec zsh -l
+```
+
+Then verify the installation in the new shell:
+
+```bash
+home-manager generations
+```
+
+## Apply Configuration Changes
+
+After the first activation, Home Manager installs its own command:
+
+```bash
+cd "$HOME/.config/home-manager"
+home-manager switch --flake ".#eric"
+```
+
+The committed `flake.lock` is used automatically. Updating inputs is a
+separate maintenance operation, not part of new-machine bootstrap:
+
+```bash
+cd "$HOME/.config/home-manager"
+nix flake update
+home-manager switch --flake ".#eric"
+```
+
+Review and commit the updated `flake.lock` after a successful switch.
+
+## Neovim
+
+Home Manager installs Neovim, while this repository keeps its configuration
+separately. Link it after bootstrap if desired:
+
+```bash
+mkdir -p "$HOME/.config/nvim"
+ln -s "$HOME/src/dotfiles/nvim/init.lua" "$HOME/.config/nvim/init.lua"
+```
 
 ## Resetting Key Presses
 
-To speed things up on OSX, we want to increase the repeat and repeat delay. This used to be able to be accomplished through Karabiner, but not since some recent OSX changes, so we will instead need to use the following settings through terminal.
+To increase keyboard repeat speed and reduce the initial delay:
 
 ```bash
 defaults write -g KeyRepeat 1.3
