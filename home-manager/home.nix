@@ -1,10 +1,10 @@
-{ config, pkgs, lib, xdg, ... }:
+{ config, pkgs, lib, claude-code, ... }:
 
-let 
-  bazel_symlink_bazelisk = pkgs.runCommand "bazel" { } ''
-    mkdir -p $out/bin
-    ln -s ${pkgs.bazelisk}/bin/bazelisk $out/bin/bazel
-  '';
+let
+  homebrewPrefix =
+    if pkgs.stdenv.hostPlatform.system == "aarch64-darwin"
+    then "/opt/homebrew"
+    else "/usr/local";
 
   tmuxPlugins = {
     tmux-sessionx = pkgs.tmuxPlugins.mkTmuxPlugin {
@@ -44,27 +44,14 @@ let
     };
   };
 
-  customAwscli2 = pkgs.awscli2.overrideAttrs (oldAttrs: {
-    postPatch = ''
-      substituteInPlace pyproject.toml \
-        --replace-fail 'flit_core>=3.7.1,<3.9.1' 'flit_core>=3.7.1' \
-        --replace-fail 'awscrt>=0.19.18,<=0.22.0' 'awscrt>=0.22.0' \
-        --replace-fail 'cryptography>=40.0.0,<43.0.2' 'cryptography>=43.0.0' \
-        --replace-fail 'distro>=1.5.0,<1.9.0' 'distro>=1.5.0' \
-        --replace-fail 'docutils>=0.10,<0.20' 'docutils>=0.10' \
-        --replace-fail 'prompt-toolkit>=3.0.24,<3.0.39' 'prompt-toolkit>=3.0.24'
-      substituteInPlace requirements-base.txt \
-        --replace-fail "wheel==0.43.0" "wheel>=0.43.0"
-      # Remove pip requirement as dependencies are provided via PYTHONPATH
-      sed -i '/pip>=/d' requirements/bootstrap.txt
-    '';
-  });
-
 in {
   # Home Manager needs a bit of information about you and the paths it should
   # manage.
   home.username = "eric";
   home.homeDirectory = "/Users/eric";
+
+  nixpkgs.config.allowUnfree = true;
+  nixpkgs.overlays = [ claude-code.overlays.default ];
 
   # This value determines the Home Manager release that your configuration is
   # compatible with. This helps avoid breakage when a new Home Manager release
@@ -78,49 +65,105 @@ in {
   # The home.packages option allows you to install Nix packages into your
   # environment.
   home.packages = [
-    bazel_symlink_bazelisk
-    customAwscli2
+    pkgs.claude-code
+    pkgs.gh
+    pkgs.hello
     pkgs.bat
-    pkgs.ruff
     pkgs.zoxide
     pkgs.nerd-fonts.fira-code
     pkgs.fzf
     pkgs.oh-my-zsh
-    pkgs.starship
+    pkgs.spaceship-prompt
     pkgs.jq
     pkgs.tree
     pkgs.chezmoi
-    pkgs.git
     pkgs.gita
-    pkgs.git-lfs
     pkgs.htop
     pkgs.imgcat
     pkgs.nodejs
+    pkgs.bun
     pkgs.ripgrep
     pkgs.fd
+    pkgs.ffmpeg
+    pkgs.audacity
     pkgs.btop
-    #pkgs.uv                  # Have to self manage for now
+    pkgs.uv
+    pkgs.go
+    pkgs.rustc
+    pkgs.cargo
     pkgs.wget
     pkgs.aerospace
     pkgs.jankyborders
-    pkgs.cmake
-    pkgs.docker
-    pkgs.bazelisk
-    pkgs.direnv
-    pkgs.kubectl
-    pkgs.sentencepiece
-    pkgs.tfswitch
-    pkgs.rustc
-    pkgs.cargo
-    pkgs.pyenv
-    pkgs.go
-    pkgs.ssm-session-manager-plugin
-    pkgs.parallel
-    pkgs.hyperfine
-    pkgs.xz
     pkgs.lazygit
-    pkgs.texlive.combined.scheme-medium
-    pkgs.tree-sitter
+    pkgs.ruby
+    pkgs.rubyPackages.jekyll
+    (pkgs.writeShellScriptBin "caffeine" ''
+      set -euo pipefail
+
+      usage() {
+        cat <<'USAGE'
+      Usage:
+        caffeine [duration] [command...]
+        caffeine off
+
+      Keep this Mac awake using macOS caffeinate.
+
+      Duration examples: 30m, 2h, 3600
+      Without arguments, caffeine runs until interrupted.
+      USAGE
+      }
+
+      duration_to_seconds() {
+        local value multiplier
+
+        case "$1" in
+          ""|*[!0-9smhd]*) return 1 ;;
+          *s) value="''${1%s}"; multiplier=1 ;;
+          *m) value="''${1%m}"; multiplier=60 ;;
+          *h) value="''${1%h}"; multiplier=3600 ;;
+          *d) value="''${1%d}"; multiplier=86400 ;;
+          *) value="$1"; multiplier=1 ;;
+        esac
+
+        case "$value" in
+          ""|*[!0-9]*) return 1 ;;
+        esac
+
+        echo $((value * multiplier))
+      }
+
+      case "''${1:-}" in
+        -h|--help|help)
+          usage
+          exit 0
+          ;;
+        off)
+          /usr/bin/pkill -x caffeinate 2>/dev/null || true
+          exit 0
+          ;;
+      esac
+
+      if [ "$#" -gt 0 ] && seconds="$(duration_to_seconds "$1")"; then
+        shift
+        exec /usr/bin/caffeinate -dimsu -t "$seconds" "$@"
+      fi
+
+      exec /usr/bin/caffeinate -dimsu "$@"
+    '')
+
+    # TeX Live with pdflatex and standard CTAN packages
+    # Using texliveMedium as base (~1.5GB) with extra common packages
+    # For the full ~5GB distribution, replace with: pkgs.texliveFull
+    (pkgs.texliveMedium.withPackages (ps: with ps; [
+      latexmk        # Build tool for LaTeX
+      biber          # Bibliography processor for biblatex
+      biblatex       # Modern bibliography management
+      collection-fontsrecommended
+      collection-latexrecommended
+      collection-mathscience   # Math and science packages
+      collection-pictures      # Graphics packages (tikz, pgf, etc.)
+      collection-publishers    # Journal/publisher styles
+    ]))
 
     # # It is sometimes useful to fine-tune packages, for example, by applying
     # # overrides. You can do that directly here, just don't forget the
@@ -169,7 +212,43 @@ in {
   #
   home.sessionVariables = {
     EDITOR = "nvim";
+    HOMEBREW_PREFIX = homebrewPrefix;
+    HOMEBREW_CELLAR = "${homebrewPrefix}/Cellar";
+    HOMEBREW_REPOSITORY = homebrewPrefix;
+    NPM_CONFIG_PREFIX = "${config.home.homeDirectory}/.npm-global";
+    LANG = "en_US.UTF-8";
+    LC_CTYPE = "en_US.UTF-8";
+    # Avoid inheriting invalid locale values (for example C.UTF-8 on macOS).
+    LC_ALL = "";
+
+    # Shared Rust compilation cache across projects and agent worktrees.
+    RUSTC_WRAPPER = "sccache";
+    SCCACHE_DIR = "${config.home.homeDirectory}/.cache/sccache";
+    SCCACHE_CACHE_SIZE = "20G";
   };
+
+  home.sessionPath = [
+    "${homebrewPrefix}/bin"
+    "${homebrewPrefix}/sbin"
+    "${config.home.homeDirectory}/.npm-global/bin"
+    "${config.home.homeDirectory}/.cargo/bin"
+  ];
+
+  # Install Homebrew once when activating this profile on a new Mac.
+  home.activation.installHomebrew = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    if [ ! -x "${homebrewPrefix}/bin/brew" ]; then
+      echo "Installing Homebrew into ${homebrewPrefix}"
+      export NONINTERACTIVE=1
+      /bin/bash -c "$(/usr/bin/curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+    fi
+  '';
+
+  # Install/update codex from npm on every activation so we always have the latest
+  home.activation.installCodex = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    export PATH="${pkgs.nodejs}/bin:$PATH"
+    export NPM_CONFIG_PREFIX="${config.home.homeDirectory}/.npm-global"
+    ${pkgs.nodejs}/bin/npm install -g @openai/codex@latest 2>/dev/null || true
+  '';
 
   # Let Home Manager install and manage itself.
   programs.home-manager.enable = true;
@@ -177,25 +256,34 @@ in {
   programs.zsh = {
     enable = true;
     syntaxHighlighting.enable = true;
+    shellAliases = {
+      caf = "caffeine";
+      decaf = "caffeine off";
+      godot = "open -a Godot";
+    };
     oh-my-zsh = {
       enable = true;
       plugins = [ "git" ];
     };
+    profileExtra = ''
+      # Load secrets for login shells.
+      source "$HOME/.secrets"
+    '';
     initExtra = ''
-      # Setup starship
-      eval "$(starship init zsh)"
+      # Source Spaceship Prompt
+      source ${pkgs.spaceship-prompt}/share/zsh/site-functions/prompt_spaceship_setup
+      autoload -U promptinit; promptinit
+      prompt spaceship
 
-      # Set the direnv init
-      eval "$(direnv hook zsh)"
-
-      # Set uv install 
-      source $HOME/.local/bin/env
-
-      # Source secrets
-      source $HOME/.config/.secrets
+      export HOMEBREW_PREFIX="${homebrewPrefix}"
+      export HOMEBREW_CELLAR="${homebrewPrefix}/Cellar"
+      export HOMEBREW_REPOSITORY="${homebrewPrefix}"
+      export PATH="${homebrewPrefix}/bin:${homebrewPrefix}/sbin:$PATH"
+      export PATH="/Users/eric/.local/bin:$PATH"
+      export PATH="/Users/eric/.bun/bin:$PATH"
     '';
   };
-  
+
   programs.zoxide = {
     enable = true;
   };
@@ -213,78 +301,77 @@ in {
     enable = true;
     baseIndex = 1;
 
+    # Base settings in extraConfig (loaded BEFORE plugins)
+    extraConfig = ''
+      set-option -g default-terminal 'screen-256color'
+      set-option -g terminal-overrides ',xterm-256color:RGB'
+      set -g default-command zsh
+      set -g detach-on-destroy off
+      set -g escape-time 0
+      set -g renumber-windows on
+      set -g set-clipboard on
+      set -g status-position top
+      setw -g mode-keys vi
+      setw -g automatic-rename on
+      setw -g automatic-rename-format "#T"
+
+      # Pane resize keybindings
+      bind -r C-k resize-pane -U
+      bind -r C-j resize-pane -D
+      bind -r C-h resize-pane -L
+      bind -r C-l resize-pane -R
+
+      # Catppuccin status line (must be after catppuccin plugin loads)
+      set -g status-left-length 100
+      set -g status-right-length 100
+      set -g status-left "#{E:@catppuccin_status_session}"
+      set -g status-right "#{E:@catppuccin_status_directory}#{E:@catppuccin_status_date_time}"
+    '';
+
+    # Plugins with their extraConfig (options set BEFORE each plugin loads)
     plugins = [
-      tmuxPlugins.tmux-floax
-      tmuxPlugins.tmux-sessionx
-      pkgs.tmuxPlugins.catppuccin
       pkgs.tmuxPlugins.sensible
       pkgs.tmuxPlugins.tmux-fzf
+      {
+        plugin = tmuxPlugins.tmux-floax;
+        extraConfig = ''
+          set -g @floax-width '80%'
+          set -g @floax-height '80%'
+          set -g @floax-border-color 'magenta'
+          set -g @floax-text-color 'blue'
+          set -g @floax-bind 'p'
+          set -g @floax-change-path 'true'
+        '';
+      }
+      {
+        plugin = tmuxPlugins.tmux-sessionx;
+        extraConfig = ''
+          set -g @sessionx-bind 'o'
+          set -g @sessionx-zoxide-mode 'on'
+        '';
+      }
+      {
+        plugin = pkgs.tmuxPlugins.catppuccin;
+        extraConfig = ''
+          # Catppuccin v2.x configuration (options must be set before plugin loads)
+          set -g @catppuccin_flavor 'mocha'
+          set -g @catppuccin_window_status_style 'rounded'
+          set -g @catppuccin_window_number_position 'right'
+          set -g @catppuccin_window_text '#W'
+          set -g @catppuccin_window_current_text '#W#{?window_zoomed_flag,(),}'
+          set -g @catppuccin_date_time_text '%H:%M'
+          set -g @catppuccin_directory_text '#{b:pane_current_path}'
+        '';
+      }
     ];
-
-    extraConfig = ''
-    set-option -g default-terminal 'screen-256color'
-    set-option -g terminal-overrides ',xterm-256color:RGB'
-    set -g default-command zsh
-    set -g detach-on-destroy off
-    set -g escape-time 0
-    set -g renumber-windows on
-    set -g set-clipboard on
-    set -g status-position top
-    setw -g mode-keys vi
-    setw -g automatic-rename on
-    setw -g automatic-rename-format "#T"
-
-    # Do some key-bound pane adjusting
-    bind -r C-k resize-pane -U
-    bind -r C-j resize-pane -D
-    bind -r C-h resize-pane -L
-    bind -r C-l resize-pane -R
-
-    ## SessionX
-    set -g @floax-width '80%'
-    set -g @floax-height '80%'
-    set -g @floax-border-color 'magenta'
-    set -g @floax-text-color 'blue'
-    set -g @floax-bind 'p'
-    set -g @floax-change-path 'true'
-
-    set -g @sessionx-bind 'o'
-    set -g @sessionx-zoxide-mode 'on'
-
-    ## Lovingly lifted from 
-    ## https://github.com/omerxx/dotfiles/blob/master/tmux/tmux.conf
-    set -g @catppuccin_flavour 'mocha'
-    set -g @catppuccin_window_left_separator ""
-    set -g @catppuccin_window_right_separator " "
-    set -g @catppuccin_window_middle_separator " █"
-    set -g @catppuccin_window_number_position "right"
-    set -g @catppuccin_window_default_fill "number"
-    set -g @catppuccin_window_current_fill "number"
-    set -g @catppuccin_window_default_text "#W"
-    set -g @catppuccin_window_current_text "#W#{?window_zoomed_flag,(),}"
-    set -g @catppuccin_status_modules_right "directory date_time"
-    set -g @catppuccin_status_modules_left "session"
-    set -g @catppuccin_status_left_separator  " "
-    set -g @catppuccin_status_right_separator " "
-    set -g @catppuccin_status_right_separator_inverse "no"
-    set -g @catppuccin_status_fill "icon"
-    set -g @catppuccin_status_connect_separator "no"
-    set -g @catppuccin_directory_text "#{b:pane_current_path}"
-    set -g @catppuccin_date_time_text "%H:%M"
-
-    run-shell ${pkgs.tmuxPlugins.catppuccin}/share/tmux-plugins/catppuccin/catppuccin.tmux
-    run-shell ${tmuxPlugins.tmux-floax}/share/tmux-plugins/tmux-floax/tmux_floax.tmux
-    run-shell ${tmuxPlugins.tmux-sessionx}/share/tmux-plugins/tmux-sessionx/tmux_sessionx.tmux
-    '';
   };
 
   programs.git = {
     enable = true;
-    lfs.enable = true;
-    userName = "Eric W. Tramel";
-    userEmail = "eric.tramel@gmail.com";
-    extraConfig = {
+    settings = {
       init.defaultBranch = "main";
+      user.name = "Eric W. Tramel";
+      user.email = "eric.tramel@gmail.com";
     };
   };
 
@@ -297,7 +384,7 @@ in {
 
   home.file."${config.xdg.configHome}/borders/bordersrc".text = ''
   #!/bin/bash
-  
+
   options=(
       style=round
       width=4.0
@@ -338,7 +425,7 @@ in {
   alt-shift-h = 'move left'
   alt-shift-j = 'move down'
   alt-shift-k = 'move up'
-  alt-shift-l = 'move right'  
+  alt-shift-l = 'move right'
 
   alt-shift-minus = 'resize smart -50'
   alt-shift-equal = 'resize smart +50'
@@ -381,52 +468,7 @@ in {
   macos-titlebar-style = hidden
   macos-titlebar-proxy-icon = hidden
   macos-window-shadow = false
-  '';
-
-  home.file."${config.xdg.configHome}/starship.toml".text = ''
-  format = """
-  $hostname\
-  $directory\
-  $git_branch\
-  $git_state\
-  $git_status\
-  $line_break\
-  $python\
-  $character"""
-
-  [directory]
-  style = "blue"
-
-  [character]
-  success_symbol = "[╰►](blue)"
-  error_symbol = "[╰►](red)"
-  vimcmd_symbol = "[╰►](green)"
-
-  [git_branch]
-  format = "[$branch]($style)"
-  style = "bright-black"
-
-  [git_status]
-  format = "[[(*$conflicted$untracked$modified$staged$renamed$deleted)](218) ($ahead_behind$stashed)]($style)"
-  style = "cyan"
-  conflicted = "​"
-  untracked = "​"
-  modified = "​"
-  staged = "​"
-  renamed = "​"
-  deleted = "​"
-  stashed = "≡"
-
-  [git_state]
-  format = '\([$state( $progress_current/$progress_total)]($style)\) '
-  style = "bright-black"
-
-  [cmd_duration]
-  format = "[$duration]($style) "
-  style = "yellow"
-
-  [python]
-  format = "[$virtualenv]($style) "
-  style = "bright-black"
+  background-opacity = 0.85
+  background-blur-radius = 40
   '';
 }
